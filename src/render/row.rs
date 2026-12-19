@@ -307,17 +307,9 @@ fn paint_cursor(
     // glance where the keys are going.
     if !focused {
         let thickness = 1.0;
-        painter.stroke(
-            rect(
-                x + thickness / 2.0,
-                thickness / 2.0,
-                width - thickness,
-                height - thickness,
-            ),
-            0.0,
-            thickness,
-            color,
-        );
+        // `ScenePainter::stroke` draws an inset border along the edges of `rect`, so passing the
+        // full cell keeps the 1px outline aligned to single device pixels.
+        painter.stroke(rect(x, 0.0, width, height), 0.0, thickness, color);
         return;
     }
 
