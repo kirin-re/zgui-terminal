@@ -653,12 +653,13 @@ impl Pump {
                 self.restart_rows();
             }
             TerminalCommand::Reset => {
-                let dimensions =
-                    TermSize::new(usize::from(self.size.columns), usize::from(self.size.lines));
                 let mut term = self.term.lock();
+                if self.processor.sync_timeout().pending_timeout() {
+                    self.processor.stop_sync(&mut *term);
+                }
                 term.reset_state();
                 drop(term);
-                let _ = dimensions;
+                self.prompt.forget();
                 self.scheme_reports = false;
                 self.restart_rows();
             }
