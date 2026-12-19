@@ -83,9 +83,11 @@ pub fn encode_key(
     if state == KeyState::Up {
         return None;
     }
-    // The control byte follows from the key the layout produces with nothing held, so that a
-    // shortcut works the same on every layout.
-    let key = if modifiers.control() {
+    // Control chords and unshifted Alt-escape chords use the key the layout produces with nothing
+    // held, so shortcuts work across layouts and macOS Option does not send composed glyphs.
+    let use_base = modifiers.control()
+        || (modifiers.alt() && bindings.alt_sends_escape && !modifiers.shift());
+    let key = if use_base {
         &event.key_without_modifiers
     } else {
         &event.key
@@ -302,6 +304,87 @@ mod tests {
         assert_eq!(
             encode(&character("a"), Modifiers::META, TermMode::default()),
             None
+        );
+        for key in [
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+            NamedKey::Backspace,
+            NamedKey::Enter,
+            NamedKey::Tab,
+            NamedKey::Escape,
+            NamedKey::Space,
+        ] {
+            assert_eq!(
+                encode(&named(key), Modifiers::META, TermMode::default()),
+                None,
+                "for {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_tab_is_not_encoded_as_backtab() {
+        assert_eq!(
+            encode(
+                &named(NamedKey::Tab),
+                Modifiers::CONTROL | Modifiers::SHIFT,
+                TermMode::default()
+            )
+            .as_deref(),
+            Some(&b"\t"[..])
+        );
+    }
+
+    #[test]
+    fn alt_escape_uses_unmodified_key_when_unshifted() {
+        let event = KeyEvent {
+            key: Key::Character("∫".into()),
+            key_without_modifiers: Key::Character("b".into()),
+            physical: PhysicalKey::Unidentified(0),
+            location: KeyLocation::Standard,
+            repeat: false,
+        };
+        assert_eq!(
+            encode(&event, Modifiers::ALT, TermMode::default()).as_deref(),
+            Some(&b"\x1bb"[..])
+        );
+        let shifted = KeyEvent {
+            key: Key::Character("B".into()),
+            key_without_modifiers: Key::Character("b".into()),
+            physical: PhysicalKey::Unidentified(0),
+            location: KeyLocation::Standard,
+            repeat: false,
+        };
+        assert_eq!(
+            encode(
+                &shifted,
+                Modifiers::ALT | Modifiers::SHIFT,
+                TermMode::default()
+            )
+            .as_deref(),
+            Some(&b"\x1bB"[..])
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_backspace_and_space_send_escape_prefix() {
+        assert_eq!(
+            encode(
+                &named(NamedKey::Backspace),
+                Modifiers::CONTROL | Modifiers::ALT,
+                TermMode::default()
+            )
+            .as_deref(),
+            Some(&[0x1b, 0x08][..])
+        );
+        assert_eq!(
+            encode(
+                &named(NamedKey::Space),
+                Modifiers::CONTROL | Modifiers::ALT,
+                TermMode::default()
+            )
+            .as_deref(),
+            Some(&[0x1b, 0x00][..])
         );
     }
 

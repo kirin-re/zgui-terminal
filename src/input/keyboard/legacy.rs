@@ -38,6 +38,10 @@ pub fn encode(
     mode: TermMode,
     bindings: &KeyBindings,
 ) -> Option<Bytes> {
+    // A key held with the platform's command modifier belongs to the application.
+    if modifiers.meta() {
+        return None;
+    }
     match key {
         Key::Named(named) => encode_named(*named, location, modifiers, mode, bindings),
         Key::Character(text) => encode_text(text, modifiers, bindings),
@@ -57,8 +61,8 @@ fn encode_named(
     let parameter = modifier_parameter(modifiers);
     let modified = parameter > 1;
 
-    // Tab with shift has its own sequence, which is how a program tells the two apart.
-    if key == NamedKey::Tab && modifiers.shift() {
+    // Tab with shift alone has its own sequence, which is how a program tells the two apart.
+    if key == NamedKey::Tab && modifiers.shift() && !modifiers.control() && !modifiers.alt() {
         bytes.extend_from_slice(b"\x1b[Z");
         return Some(bytes);
     }
@@ -68,8 +72,18 @@ fn encode_named(
             match key {
                 // Control and backspace together delete a word in most shells, which is what the
                 // other byte means.
-                NamedKey::Backspace if modifiers.control() => bytes.push(0x08),
-                NamedKey::Space if modifiers.control() => bytes.push(0x00),
+                NamedKey::Backspace if modifiers.control() => {
+                    if modifiers.alt() && bindings.alt_sends_escape {
+                        bytes.push(0x1b);
+                    }
+                    bytes.push(0x08);
+                }
+                NamedKey::Space if modifiers.control() => {
+                    if modifiers.alt() && bindings.alt_sends_escape {
+                        bytes.push(0x1b);
+                    }
+                    bytes.push(0x00);
+                }
                 NamedKey::Enter if mode.contains(TermMode::LINE_FEED_NEW_LINE) => {
                     bytes.extend_from_slice(b"\r\n");
                 }
@@ -122,10 +136,6 @@ fn encode_named(
 /// The key press carries the text itself, so this is where typing happens. What a person
 /// composes through an input method arrives separately, on its own event.
 fn encode_text(text: &str, modifiers: Modifiers, bindings: &KeyBindings) -> Option<Bytes> {
-    // A key held with the platform's command modifier belongs to the application.
-    if modifiers.meta() {
-        return None;
-    }
     let mut bytes = Bytes::new();
 
     if modifiers.control() {
