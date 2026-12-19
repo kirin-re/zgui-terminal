@@ -21,8 +21,11 @@ pub fn encode(text: &str, bracketed: bool) -> Vec<u8> {
         }
     }
     // Whatever the mode: text that carries this would end the paste and leave the rest to be read
-    // as commands.
-    let body = body.replace("\x1b[201~", "");
+    // as commands. Loop so nested sequences cannot collapse into a fresh terminator.
+    let mut body = body;
+    while body.contains("\x1b[201~") {
+        body = body.replace("\x1b[201~", "");
+    }
 
     if !bracketed {
         return body.into_bytes();
@@ -68,5 +71,11 @@ mod tests {
     fn empty_text_still_brackets() {
         assert_eq!(encode("", true), b"\x1b[200~\x1b[201~");
         assert_eq!(encode("", false), b"");
+    }
+
+    #[test]
+    fn nested_ending_sequences_are_all_removed() {
+        let bytes = encode("a\x1b[201\x1b[201~~b", true);
+        assert_eq!(bytes, b"\x1b[200~ab\x1b[201~");
     }
 }
