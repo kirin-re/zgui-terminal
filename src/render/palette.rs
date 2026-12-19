@@ -65,15 +65,11 @@ fn read(style: &ComputedStyle, name: &str) -> Option<Rgba> {
 
 /// `base`, with every colour a style sheet named put over it.
 ///
-/// The element's own `color` and `background-color` are the text and the background, because a
-/// terminal is an element and those are what an element's colours mean. Everything else is a
-/// custom property.
+/// Custom properties override one entry at a time so naming a subset leaves the rest of `base`
+/// untouched.
 pub fn from_style(style: &ComputedStyle, base: &ColorPalette) -> ColorPalette {
     let mut palette = *base;
 
-    // The two an element already has words for.
-    let current = zgui_css::values::color::to_color(zgui_css::values::color::current(style));
-    palette.foreground = to_rgba(current);
     if let Some(background) = read(style, "terminal-background") {
         palette.background = background;
     }
