@@ -150,9 +150,13 @@ pub fn pieces(row: &RowSnapshot, overlay: &RowOverlay, context: RowContext<'_>) 
             continue;
         }
         let highlighted = overlay
-            .selection
+            .flash
             .as_ref()
             .is_some_and(|columns| columns.contains(&column))
+            || overlay
+                .selection
+                .as_ref()
+                .is_some_and(|columns| columns.contains(&column))
             || overlay
                 .matches
                 .iter()
@@ -223,31 +227,34 @@ pub fn pieces(row: &RowSnapshot, overlay: &RowOverlay, context: RowContext<'_>) 
 
     // Backgrounds, merged across cells that share a colour.
     let mut background: Option<BackgroundRun> = None;
-    for (index, cell) in cells.iter().enumerate() {
+    let mut index = 0usize;
+    while index < cells.len() {
         let column = index as u16;
-        let color = cell
-            .as_ref()
-            .map(|look| look.style.background)
-            .unwrap_or(palette.background);
+        let (color, width) = match cells[index].as_ref() {
+            Some(look) => (look.style.background, look.width.max(1)),
+            None => (palette.background, 1),
+        };
         // The colour behind the whole grid is already there; drawing it again costs a quad and
         // shows nothing.
         if color == palette.background {
             pieces.backgrounds.extend(background.take());
+            index += usize::from(width);
             continue;
         }
         match background.as_mut() {
             Some(run) if run.color == color && run.column + run.width == column => {
-                run.width += 1;
+                run.width += width;
             }
             _ => {
                 pieces.backgrounds.extend(background.take());
                 background = Some(BackgroundRun {
                     column,
-                    width: 1,
+                    width,
                     color,
                 });
             }
         }
+        index += usize::from(width);
     }
     pieces.backgrounds.extend(background.take());
 
@@ -711,5 +718,33 @@ mod tests {
         let row = row(vec![plain(0, "abcdefgh", &palette)]);
         let pieces = pieces(&row, &RowOverlay::default(), context);
         assert_eq!(pieces.texts[0].text.chars().count(), 3);
+    }
+
+    #[test]
+    fn wide_character_background_covers_both_columns() {
+        let palette = palette();
+        let mut wide = plain(0, "世", &palette);
+        wide.width = 2;
+        wide.style.flags = RunFlags::NONE.with(RunFlags::WIDE);
+        wide.style.background = Rgba::rgb(10, 20, 30);
+        let pieces = pieces(&row(vec![wide]), &RowOverlay::default(), context(&palette));
+        assert_eq!(pieces.backgrounds.len(), 1);
+        assert_eq!(pieces.backgrounds[0].column, 0);
+        assert_eq!(pieces.backgrounds[0].width, 2);
+        assert_eq!(pieces.backgrounds[0].color, Rgba::rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn flash_highlights_empty_cells() {
+        let palette = palette();
+        let overlay = RowOverlay {
+            flash: Some(1..=3),
+            ..RowOverlay::default()
+        };
+        let pieces = pieces(&row(vec![]), &overlay, context(&palette));
+        assert_eq!(pieces.backgrounds.len(), 1);
+        assert_eq!(pieces.backgrounds[0].column, 1);
+        assert_eq!(pieces.backgrounds[0].width, 3);
+        assert_eq!(pieces.backgrounds[0].color, palette.selection_background);
     }
 }
