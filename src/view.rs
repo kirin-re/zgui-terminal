@@ -24,9 +24,7 @@ use crate::render::CellMetrics;
 use crate::render::grid::{GridElement, GridLayout};
 use crate::render::row::{RowElement, RowShared};
 use crate::render::shaping::{FaceSettings, ShapingCache};
-use crate::scroll::{
-    ScrollRequest, ScrollState, TouchMomentum, WheelAction, lines_from_pixels, wheel_action,
-};
+use crate::scroll::{ScrollRequest, ScrollState, WheelAction, lines_from_pixels, wheel_action};
 use crate::search::SearchState;
 use crate::selection::{ClickCounter, button_selects, selection_type, selects_rather_than_reports};
 use crate::snapshot::{GridDimensions, OverlaySnapshot, RowSnapshot};
@@ -507,118 +505,10 @@ pub fn Terminal(
     on_cleanup_local(move || drop(resize));
 
     // What a person does with the keyboard.
-    let wheel_remainder = Rc::new(std::cell::Cell::new(0.0f32));
-    let momentum = Rc::new(RefCell::new(TouchMomentum::default()));
-    let coast_slot: Rc<RefCell<Option<zgui::view::time::FrameHandle>>> =
-        Rc::new(RefCell::new(None));
-    let coast_last: Rc<std::cell::Cell<Option<zgui::view::Timestamp>>> =
-        Rc::new(std::cell::Cell::new(None));
-    let clock = zgui::view::time::Timers::current();
-
-    /// Everything one momentum coast step needs, cloneable into the next frame's callback.
-    #[derive(Clone)]
-    struct Coast {
-        session: crate::TerminalSession,
-        layout: Rc<RefCell<GridLayout>>,
-        scroll_state: RwSignal<ScrollState, LocalStorage>,
-        remainder: Rc<std::cell::Cell<f32>>,
-        momentum: Rc<RefCell<TouchMomentum>>,
-        slot: Rc<RefCell<Option<zgui::view::time::FrameHandle>>>,
-        last: Rc<std::cell::Cell<Option<zgui::view::Timestamp>>>,
-        clock: Option<zgui::view::time::Timers>,
-        input: Signal<Input, LocalStorage>,
-    }
-
-    fn arm_coast(coast: &Coast) -> Option<zgui::view::time::FrameHandle> {
-        let step = coast.clone();
-        coast
-            .clock
-            .as_ref()
-            .map(|clock| clock.request_frame(move |at| tick_coast(&step, at)))
-    }
-
-    fn tick_coast(coast: &Coast, at: zgui::view::Timestamp) {
-        let dt = coast
-            .last
-            .get()
-            .map_or(0.001, |last| at.saturating_since(last).as_secs_f64());
-        coast.last.set(Some(at));
-
-        let mode = if live(coast.input) {
-            coast.session.mode()
-        } else {
-            alacritty_terminal::term::TermMode::empty()
-        };
-        let (dy, running) = coast.momentum.borrow_mut().step(dt.max(0.001));
-        let scroll = coast.scroll_state.get_untracked();
-        let at_edge = (dy > 0.0 && scroll.display_offset == 0)
-            || (dy < 0.0 && scroll.display_offset >= scroll.history);
-        let can_scroll = matches!(
-            wheel_action(if dy < 0.0 { 1 } else { -1 }, false, mode),
-            WheelAction::Scroll(_)
-        );
-
-        let keep_running = if !can_scroll || at_edge {
-            coast.momentum.borrow_mut().stop();
-            false
-        } else {
-            let cell_height = coast.layout.borrow().metrics.height as f32;
-            let mut left = coast.remainder.get();
-            let lines = lines_from_pixels(dy as f32, cell_height, &mut left);
-            coast.remainder.set(left);
-            if lines != 0 {
-                coast
-                    .session
-                    .send(TerminalCommand::Scroll(ScrollRequest::Lines(-lines)));
-            }
-            running
-        };
-        *coast.slot.borrow_mut() = if keep_running { arm_coast(coast) } else { None };
-    }
-
-    let coast = Coast {
-        session: session.clone(),
-        layout: Rc::clone(&layout),
-        scroll_state,
-        remainder: Rc::clone(&wheel_remainder),
-        momentum: Rc::clone(&momentum),
-        slot: Rc::clone(&coast_slot),
-        last: Rc::clone(&coast_last),
-        clock,
-        input,
-    };
-    let start_coast = {
-        let coast = coast.clone();
-        move || {
-            if coast.slot.borrow().is_some() {
-                return;
-            }
-            coast.last.set(None);
-            *coast.slot.borrow_mut() = arm_coast(&coast);
-        }
-    };
-    let stop_coast = {
-        let momentum = Rc::clone(&momentum);
-        let slot = Rc::clone(&coast_slot);
-        let last = Rc::clone(&coast_last);
-        move || {
-            momentum.borrow_mut().stop();
-            *slot.borrow_mut() = None;
-            last.set(None);
-        }
-    };
-    on_cleanup_local({
-        let slot = Rc::clone(&coast_slot);
-        move || {
-            *slot.borrow_mut() = None;
-        }
-    });
-
     let key_down = {
         let session = session.clone();
         let bindings = bindings.clone();
         let clipboard = Rc::clone(&clipboard);
-        let stop_coast = stop_coast.clone();
         move |cx: &mut EventCx<'_, events::KeyDown>| {
             let event: zgui::vocab::KeyEvent = (*cx).clone();
             let modifiers = cx.modifiers;
@@ -677,7 +567,6 @@ pub fn Terminal(
             if let Some(bytes) = encode_key(&event, modifiers, KeyState::Down, mode, &bindings) {
                 session.send(TerminalCommand::Write(bytes.to_vec()));
                 if config_signal.get_untracked().scroll_to_bottom_on_input {
-                    stop_coast();
                     session.send(TerminalCommand::Scroll(ScrollRequest::Bottom));
                 }
                 // A key the program reads is the program's alone: tab moves no focus and enter
@@ -727,6 +616,7 @@ pub fn Terminal(
     let dragging = Rc::new(std::cell::Cell::new(false));
     let dragging_bar = Rc::new(std::cell::Cell::new(false));
     let bar_grab = Rc::new(std::cell::Cell::new(0.0f32));
+    let wheel_remainder = Rc::new(std::cell::Cell::new(0.0f32));
     // The buttons the program was told are down, and the cell it last heard the pointer was in.
     let held = Rc::new(std::cell::Cell::new(HeldButtons::default()));
     let reported_cell = Rc::new(std::cell::Cell::new(None::<(usize, usize)>));
@@ -743,9 +633,7 @@ pub fn Terminal(
         let held = Rc::clone(&held);
         let reported_cell = Rc::clone(&reported_cell);
         let on_point = on_point.clone();
-        let stop_coast = stop_coast.clone();
         move |cx: &mut EventCx<'_, events::PointerDown>| {
-            stop_coast();
             let Some(bounds) = port.window_bounds() else {
                 return;
             };
@@ -1019,50 +907,8 @@ pub fn Terminal(
         let session = session.clone();
         let layout = Rc::clone(&layout);
         let remainder = Rc::clone(&wheel_remainder);
-        let momentum = Rc::clone(&momentum);
-        let start_coast = start_coast.clone();
-        let stop_coast = stop_coast.clone();
         let config = config.clone();
         move |cx: &mut EventCx<'_, events::Wheel>| {
-            use zgui::vocab::ScrollPhase;
-
-            let now = cx.timestamp.since_origin();
-            let scroll_phase = (**cx).phase;
-            // A program that grabbed the wheel reads none of it while the keyboard is held; the
-            // view scrolls instead, which is what a mode reading the history wants.
-            let mode = if live(input) {
-                session.mode()
-            } else {
-                alacritty_terminal::term::TermMode::empty()
-            };
-            match scroll_phase {
-                ScrollPhase::Started => {
-                    stop_coast();
-                    momentum.borrow_mut().begin_gesture();
-                }
-                ScrollPhase::Ended => {
-                    // macOS emits `ScrollPhase::Momentum` events of its own; libinput on Linux
-                    // (and winit elsewhere) sends nothing after lift.
-                    let can_scroll = matches!(
-                        wheel_action(1, cx.modifiers.shift(), mode),
-                        WheelAction::Scroll(_)
-                    );
-                    let coast = !cfg!(target_os = "macos")
-                        && can_scroll
-                        && scroll_state.get_untracked().history > 0;
-                    let should_coast = momentum.borrow_mut().end_gesture(now, coast);
-                    if should_coast {
-                        start_coast();
-                    }
-                    return;
-                }
-                ScrollPhase::Momentum | ScrollPhase::Discrete => {
-                    stop_coast();
-                    momentum.borrow_mut().reset_samples();
-                }
-                ScrollPhase::Moved | _ => {}
-            }
-
             // Which cell the pointer is over. A program with more than one pane scrolls the one
             // under the pointer, and it can only know which that is from the report.
             let at = port.window_bounds().and_then(|bounds| {
@@ -1075,28 +921,10 @@ pub fn Terminal(
             });
             let cell_height = layout.borrow().metrics.height as f32;
             let lines = match cx.delta {
-                ScrollDelta::Lines { y, .. } => {
-                    stop_coast();
-                    momentum.borrow_mut().reset_samples();
-                    (y * f32::from(config.scroll_multiplier)) as i32
-                }
+                ScrollDelta::Lines { y, .. } => (y * f32::from(config.scroll_multiplier)) as i32,
                 ScrollDelta::Pixels(delta) => {
-                    let dy = delta.height.0;
-                    if matches!(scroll_phase, ScrollPhase::Started | ScrollPhase::Moved) {
-                        if matches!(
-                            wheel_action(if dy < 0.0 { 1 } else { -1 }, cx.modifiers.shift(), mode),
-                            WheelAction::Scroll(_)
-                        ) {
-                            momentum
-                                .borrow_mut()
-                                .record_gesture_delta(f64::from(dy), now);
-                        } else {
-                            stop_coast();
-                            momentum.borrow_mut().reset_samples();
-                        }
-                    }
                     let mut left = remainder.get();
-                    let lines = lines_from_pixels(dy, cell_height, &mut left);
+                    let lines = lines_from_pixels(delta.height.0, cell_height, &mut left);
                     remainder.set(left);
                     lines
                 }
@@ -1105,6 +933,13 @@ pub fn Terminal(
             if lines == 0 {
                 return;
             }
+            // A program that grabbed the wheel reads none of it while the keyboard is held; the
+            // view scrolls instead, which is what a mode reading the history wants.
+            let mode = if live(input) {
+                session.mode()
+            } else {
+                alacritty_terminal::term::TermMode::empty()
+            };
             // Positive moves the view toward the newest line, which is scrolling down.
             match wheel_action(-lines, cx.modifiers.shift(), mode) {
                 WheelAction::Scroll(lines) => {
