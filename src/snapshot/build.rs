@@ -220,7 +220,10 @@ impl RowBuilder {
             }
 
             let style = self.style_of(cell);
-            let character = if cell.c == '\0' { ' ' } else { cell.c };
+            let character = match cell.c {
+                '\0' | '\t' => ' ',
+                other => other,
+            };
             let zero_width = cell.zerowidth().unwrap_or(&[]);
             let blank = character == ' '
                 && zero_width.is_empty()
@@ -454,5 +457,17 @@ mod tests {
         let two = builder.build(1, cells.into_iter(), false);
         assert_eq!(one.runs[0].style.hyperlink, two.runs[0].style.hyperlink);
         assert!(one.runs[0].style.hyperlink.is_some());
+    }
+
+    #[test]
+    fn tab_character_becomes_space_and_skips_default_background() {
+        let row = build(vec![cell('\t')]);
+        assert!(row.runs.is_empty());
+
+        let mut colored_tab = cell('\t');
+        colored_tab.bg = Color::Spec(Rgb { r: 10, g: 20, b: 30 });
+        let row = build(vec![colored_tab]);
+        assert_eq!(row.runs.len(), 1);
+        assert_eq!(row.runs[0].text, " ");
     }
 }
