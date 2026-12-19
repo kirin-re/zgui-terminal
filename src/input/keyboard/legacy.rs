@@ -38,12 +38,30 @@ pub fn encode(
     mode: TermMode,
     bindings: &KeyBindings,
 ) -> Option<Bytes> {
+    encode_for_platform(
+        key,
+        location,
+        modifiers,
+        mode,
+        bindings,
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn encode_for_platform(
+    key: &Key,
+    location: KeyLocation,
+    modifiers: Modifiers,
+    mode: TermMode,
+    bindings: &KeyBindings,
+    macos: bool,
+) -> Option<Bytes> {
     // A key held with the platform's command modifier belongs to the application.
     if modifiers.meta() {
         return None;
     }
     match key {
-        Key::Named(named) => encode_named(*named, location, modifiers, mode, bindings),
+        Key::Named(named) => encode_named(*named, location, modifiers, mode, bindings, macos),
         Key::Character(text) => encode_text(text, modifiers, bindings),
         _ => None,
     }
@@ -56,6 +74,7 @@ fn encode_named(
     modifiers: Modifiers,
     mode: TermMode,
     bindings: &KeyBindings,
+    macos: bool,
 ) -> Option<Bytes> {
     let mut bytes = Bytes::new();
     let parameter = modifier_parameter(modifiers);
@@ -65,6 +84,26 @@ fn encode_named(
     if key == NamedKey::Tab && modifiers.shift() && !modifiers.control() && !modifiers.alt() {
         bytes.extend_from_slice(b"\x1b[Z");
         return Some(bytes);
+    }
+
+    // On macOS, Option with Left/Right jumps by word in shells (ESC b / ESC f).
+    if macos
+        && bindings.alt_sends_escape
+        && modifiers.alt()
+        && !modifiers.control()
+        && !modifiers.shift()
+    {
+        match key {
+            NamedKey::ArrowLeft => {
+                bytes.extend_from_slice(b"\x1bb");
+                return Some(bytes);
+            }
+            NamedKey::ArrowRight => {
+                bytes.extend_from_slice(b"\x1bf");
+                return Some(bytes);
+            }
+            _ => {}
+        }
     }
 
     match form_of(key)? {
@@ -183,5 +222,68 @@ pub fn control_byte(character: char) -> Option<u8> {
         '-' => Some(0x1f),
         '/' => Some(0x1f),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alacritty_terminal::term::TermMode;
+    use zgui::prelude::Modifiers;
+    use zgui::vocab::{Key, KeyLocation, NamedKey};
+
+    use super::encode_for_platform;
+    use crate::input::keyboard::KeyBindings;
+
+    #[test]
+    fn macos_option_arrows_jump_by_word() {
+        let bindings = KeyBindings::default();
+        assert_eq!(
+            encode_for_platform(
+                &Key::Named(NamedKey::ArrowLeft),
+                KeyLocation::Standard,
+                Modifiers::ALT,
+                TermMode::default(),
+                &bindings,
+                true,
+            )
+            .as_deref(),
+            Some(&b"\x1bb"[..])
+        );
+        assert_eq!(
+            encode_for_platform(
+                &Key::Named(NamedKey::ArrowRight),
+                KeyLocation::Standard,
+                Modifiers::ALT,
+                TermMode::default(),
+                &bindings,
+                true,
+            )
+            .as_deref(),
+            Some(&b"\x1bf"[..])
+        );
+        assert_eq!(
+            encode_for_platform(
+                &Key::Named(NamedKey::ArrowLeft),
+                KeyLocation::Standard,
+                Modifiers::ALT,
+                TermMode::default(),
+                &bindings,
+                false,
+            )
+            .as_deref(),
+            Some(&b"\x1b[1;3D"[..])
+        );
+        assert_eq!(
+            encode_for_platform(
+                &Key::Named(NamedKey::ArrowLeft),
+                KeyLocation::Standard,
+                Modifiers::ALT | Modifiers::SHIFT,
+                TermMode::default(),
+                &bindings,
+                true,
+            )
+            .as_deref(),
+            Some(&b"\x1b[1;4D"[..])
+        );
     }
 }
