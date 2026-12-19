@@ -658,6 +658,21 @@ pub fn Terminal(
                 }
                 None => {}
             }
+            match crate::input::terminal_chord(&event, modifiers) {
+                Some(crate::input::TerminalChord::SelectAll) => {
+                    session.send(TerminalCommand::SelectAll);
+                    cx.stop_propagation();
+                    cx.prevent_default();
+                    return;
+                }
+                Some(crate::input::TerminalChord::Clear) => {
+                    session.send(TerminalCommand::Clear(crate::ClearMode::All));
+                    cx.stop_propagation();
+                    cx.prevent_default();
+                    return;
+                }
+                None => {}
+            }
             let mode = session.mode();
             if let Some(bytes) = encode_key(&event, modifiers, KeyState::Down, mode, &bindings) {
                 session.send(TerminalCommand::Write(bytes.to_vec()));
