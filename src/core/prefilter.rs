@@ -72,8 +72,14 @@ enum State {
     Escape,
     /// Inside an operating system command, with the body read so far.
     Command,
+    /// Inside an operating system command that cannot be a semantic prompt mark.
+    CommandSkip,
     /// Inside a command body, after an escape that can start its terminator.
     CommandEscape,
+    /// Inside a DCS, APC, PM, or SOS string, terminated by ST.
+    String,
+    /// Inside a DCS, APC, PM, or SOS string, after an escape.
+    StringEscape,
     /// Inside a control sequence, with its parameters read so far.
     Control,
 }
@@ -139,6 +145,7 @@ impl Prefilter {
                         self.body.clear();
                         State::Control
                     }
+                    b'P' | b'_' | b'^' | b'X' => State::String,
                     ESCAPE => State::Escape,
                     b'c' => {
                         self.state = State::Ground;
@@ -181,23 +188,71 @@ impl Prefilter {
                     self.state = State::CommandEscape;
                     None
                 }
+                CANCEL | SUBSTITUTE => {
+                    self.body.clear();
+                    self.state = State::Ground;
+                    None
+                }
                 _ => {
                     self.body.push(byte);
                     if self.body.len() > BODY_LIMIT || !b"133;".starts_with(self.prefix()) {
-                        self.state = State::Ground;
+                        self.body.clear();
+                        self.state = State::CommandSkip;
                     }
                     None
                 }
+            },
+            State::CommandSkip => match byte {
+                BELL => {
+                    self.state = State::Ground;
+                    None
+                }
+                ESCAPE => {
+                    self.state = State::CommandEscape;
+                    None
+                }
+                CANCEL | SUBSTITUTE => {
+                    self.state = State::Ground;
+                    None
+                }
+                _ => None,
             },
             State::CommandEscape => {
                 if byte == b'\\' {
                     self.finish()
                 } else {
                     // Another sequence cuts the command short, and starts at the escape.
+                    self.body.clear();
                     self.state = State::Escape;
                     self.step(byte)
                 }
             }
+            State::String => match byte {
+                ESCAPE => {
+                    self.state = State::StringEscape;
+                    None
+                }
+                CANCEL | SUBSTITUTE => {
+                    self.state = State::Ground;
+                    None
+                }
+                _ => None,
+            },
+            State::StringEscape => match byte {
+                b'\\' => {
+                    self.state = State::Ground;
+                    None
+                }
+                ESCAPE => None,
+                CANCEL | SUBSTITUTE => {
+                    self.state = State::Ground;
+                    None
+                }
+                _ => {
+                    self.state = State::String;
+                    None
+                }
+            },
         }
     }
 
@@ -442,6 +497,15 @@ mod tests {
     fn a_control_does_not_hide_a_mark_after_it() {
         let (_, marks, controls) = read_all(&[b"\x1b[?2031h\x1b]133;A\x07"]);
         assert_eq!(controls.len(), 1);
+        assert_eq!(marks.len(), 1);
+    }
+
+    #[test]
+    fn controls_inside_string_payloads_are_ignored() {
+        let (_, marks, controls) = read_all(&[
+            b"\x1bP\x1bc\x1b[?996n\x1b\\\x1b_\x1bc\x1b\\\x1b^\x1b[?2031h\x1b\\\x1bX\x1bc\x1b\\\x1b]0;title\x07\x1b]133;A\x07",
+        ]);
+        assert!(controls.is_empty());
         assert_eq!(marks.len(), 1);
     }
 }
