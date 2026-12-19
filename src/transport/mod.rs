@@ -186,6 +186,9 @@ impl OutputSink {
                     self.bytes(buffer[..read].to_vec());
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                // On Unix, reading a PTY master after the slave closes returns EIO (5).
+                #[cfg(unix)]
+                Err(error) if error.raw_os_error() == Some(5) => return Ok(()),
                 Err(error) => return Err(error),
             }
         }

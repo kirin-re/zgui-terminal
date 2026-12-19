@@ -93,10 +93,21 @@ impl Transport for Pty {
             .name("zgui-terminal-pty-wait".to_owned())
             .spawn(move || {
                 let status = match child.wait() {
-                    Ok(status) => ExitStatus {
-                        code: i32::try_from(status.exit_code()).ok(),
-                        signal: None,
-                    },
+                    Ok(status) => {
+                        if let Some(name) = status.signal() {
+                            ExitStatus {
+                                code: None,
+                                signal: name
+                                    .strip_prefix("Signal ")
+                                    .and_then(|number| number.parse().ok()),
+                            }
+                        } else {
+                            ExitStatus {
+                                code: i32::try_from(status.exit_code()).ok(),
+                                signal: None,
+                            }
+                        }
+                    }
                     Err(_) => ExitStatus::default(),
                 };
                 reap.exited(status);
