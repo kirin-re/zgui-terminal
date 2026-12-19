@@ -997,8 +997,9 @@ impl Pump {
         // The cursor is on the screen the emulator writes to, which is this far down the screen
         // the view draws once the history above it is taken into account.
         let cursor_row = point.line.0 + display_offset as i32;
+        let max_row = (screen_lines as i32).saturating_sub(1).max(0);
         let cursor = CursorSnapshot {
-            row: cursor_row.clamp(0, screen_lines as i32 - 1) as u16,
+            row: cursor_row.clamp(0, max_row) as u16,
             column: point.column.0 as u16,
             shape,
             blinking,
