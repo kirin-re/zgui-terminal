@@ -150,6 +150,8 @@ struct Search {
     regex: RegexSearch,
     /// Where the match the view is on starts.
     focus: Option<Point>,
+    /// Start points of counted matches in order, up to `COUNT_LIMIT`.
+    matches: Vec<Point>,
     /// How far the count has read.
     counted_to: Option<Point>,
     /// How many matches the count has found.
@@ -453,6 +455,7 @@ impl Pump {
             return;
         };
         search.focus = None;
+        search.matches.clear();
         search.counted_to = None;
         search.total = 0;
         search.complete = false;
@@ -1049,7 +1052,7 @@ impl Pump {
             term.search_next(&mut regex, origin, Direction::Right, Side::Left, limit)
         {
             let (start, end) = (*found.start(), *found.end());
-            if start.line > bottom_line {
+            if start < origin || start.line > bottom_line {
                 break;
             }
             for line in start.line.0..=end.line.0 {
@@ -1101,6 +1104,7 @@ impl Pump {
                 self.search = Some(Search {
                     regex,
                     focus: None,
+                    matches: Vec::new(),
                     counted_to: None,
                     total: 0,
                     complete: false,
@@ -1164,24 +1168,16 @@ impl Pump {
         });
 
         let found = term.search_next(&mut search.regex, from, way, Side::Left, None);
-        let (found, wrapped) = match found {
-            Some(found) => (Some(found), false),
-            None => {
-                // Nothing ahead: start again from the far end.
-                let restart = match way {
-                    Direction::Right => Point::new(term.topmost_line(), Column(0)),
-                    Direction::Left => Point::new(term.bottommost_line(), term.last_column()),
-                };
-                let found = term.search_next(&mut search.regex, restart, way, Side::Left, None);
-                let wrapped = found.is_some();
-                (found, wrapped)
-            }
-        };
+        let wrapped = found.as_ref().is_some_and(|found| match way {
+            Direction::Right => *found.start() < from,
+            Direction::Left => *found.start() > from,
+        });
 
         match found {
             Some(found) => {
                 let start = *found.start();
                 search.focus = Some(start);
+                self.search_state.current = search.matches.binary_search(&start).ok();
                 term.scroll_to_point(start);
                 self.search_state.wrapped = wrapped;
                 self.search_state.status = if search.complete {
@@ -1226,7 +1222,16 @@ impl Pump {
                 search.complete = true;
                 break;
             };
+            let start = *found.start();
+            // `search_next` wraps around the grid, so moving backwards means every match was seen.
+            if start < origin
+                || search.matches.last().is_some_and(|prev| start <= *prev)
+            {
+                search.complete = true;
+                break;
+            }
             search.total += 1;
+            search.matches.push(start);
             let end = *found.end();
             let next = end.add(&*term, Boundary::Grid, 1);
             if next == end {
@@ -1246,9 +1251,13 @@ impl Pump {
         search.counted_to = Some(origin);
         let complete = search.complete;
         let total = search.total;
+        let current = search
+            .focus
+            .and_then(|focus| search.matches.binary_search(&focus).ok());
         drop(term);
 
         self.search_state.total = total;
+        self.search_state.current = current;
         self.search_state.status = if complete {
             SearchStatus::Ready
         } else {
@@ -1632,5 +1641,24 @@ mod tests {
         }));
         assert_eq!(pump.term.lock().screen_lines(), 6);
         assert!(resizes(&written).is_empty());
+    }
+
+    #[test]
+    fn search_populates_current_match_index_when_started_and_stepped() {
+        let (mut pump, _) = sized(20, 4);
+        feed(&mut pump, b"foo bar\r\nfoo baz\r\nfoo qux");
+        pump.start_search("foo".to_owned(), SearchOptions::default());
+        assert_eq!(pump.search_state.total, 3);
+        assert_eq!(pump.search_state.current, Some(0));
+
+        pump.step_search(SearchDirection::Forward);
+        assert_eq!(pump.search_state.current, Some(1));
+
+        pump.step_search(SearchDirection::Forward);
+        assert_eq!(pump.search_state.current, Some(2));
+
+        pump.step_search(SearchDirection::Forward);
+        assert_eq!(pump.search_state.current, Some(0));
+        assert!(pump.search_state.wrapped);
     }
 }
