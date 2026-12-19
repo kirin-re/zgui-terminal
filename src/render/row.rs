@@ -154,6 +154,7 @@ fn paint_row(
     // A block cursor sits behind the character it is on.
     if let Some(cursor) = pieces.cursor
         && shared.blink_visible
+        && is_block(cursor.shape, focused)
     {
         paint_cursor(painter, shared, focused, cursor, pieces.cursor_color);
     }
