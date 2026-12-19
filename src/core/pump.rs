@@ -19,7 +19,7 @@ use alacritty_terminal::vte::ansi::{Handler, Processor, Timeout};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use crate::config::{ColorPalette, TerminalConfig};
+use crate::config::{ColorPalette, Rgba, TerminalConfig};
 use crate::core::command::{ClearMode, ScrollRequest, TerminalCommand, direction_of};
 use crate::core::listener::EventProxy;
 use crate::core::prefilter::{Control, Piece, Prefilter};
@@ -185,6 +185,8 @@ pub(crate) struct Pump {
     published_offset: usize,
     /// How wide it was.
     published_columns: usize,
+    /// The default background colour the published rows were built against.
+    published_background: Rgba,
     /// What was drawn over the rows last time.
     overlay: OverlaySnapshot,
     /// Whether the view drawing now has heard of `overlay`. A view that attaches has not.
@@ -235,6 +237,7 @@ impl Pump {
         let term = Term::new(config.term_config(), &dimensions, proxy);
         let term = Arc::new(FairMutex::new(term));
         let builder = RowBuilder::new(config.colors);
+        let published_background = config.colors.background;
         let pump = Self {
             term: Arc::clone(&term),
             processor: Processor::new(),
@@ -249,6 +252,7 @@ impl Pump {
             sent: vec![NOTHING_SENT; dimensions.screen_lines],
             published_offset: 0,
             published_columns: dimensions.columns,
+            published_background,
             overlay: OverlaySnapshot::default(),
             overlay_sent: false,
             size,
@@ -880,9 +884,14 @@ impl Pump {
         // Everything the view draws is named by where it is on screen, so anything that changes
         // what sits where means every row is different. Scrolling is exactly that, and so is a
         // resize and a program putting its own screen in front.
+        //
+        // What a program set for itself, which outranks the configuration and the style sheet.
+        self.builder.set_overrides(term.colors());
+        let background = self.builder.default_background();
         let moved = display_offset != self.published_offset
             || screen_lines != self.sent.len()
-            || columns != self.published_columns;
+            || columns != self.published_columns
+            || background != self.published_background;
         if moved || self.rebuild {
             self.sent.clear();
             self.sent.resize(screen_lines, NOTHING_SENT);
@@ -890,12 +899,10 @@ impl Pump {
         let rebuild = std::mem::take(&mut self.rebuild) || moved;
         self.published_offset = display_offset;
         self.published_columns = columns;
+        self.published_background = background;
 
         // Which rows to read. Damage is already reported against the screen, which is the same
         // thing the view draws, so a row of it is a row of what is shown.
-        // What a program set for itself, which outranks the configuration and the style sheet.
-        self.builder.set_overrides(term.colors());
-
         let damage = term.damage();
         let mut wanted: FxHashSet<usize> = FxHashSet::default();
         let full = match damage {
@@ -949,6 +956,7 @@ impl Pump {
                 rows,
                 dimensions,
                 scroll,
+                background,
                 rebuild,
             });
         }

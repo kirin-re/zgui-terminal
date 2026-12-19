@@ -237,7 +237,8 @@ pub fn Terminal(
                 rows: changed,
                 dimensions: grid,
                 scroll,
-                rebuild,
+                background,
+                rebuild: _,
             } => {
                 let wanted = usize::from(grid.screen_lines);
                 let resized = rows.borrow().len() != wanted;
@@ -279,14 +280,18 @@ pub fn Terminal(
                     layout.screen_lines = grid.screen_lines;
                     layout.history = grid.history;
                     layout.display_offset = grid.display_offset;
+                    layout.background = background;
                 }
-                shared.borrow_mut().columns = grid.columns;
+                {
+                    let mut shared = shared.borrow_mut();
+                    shared.columns = grid.columns;
+                    shared.palette.background = background;
+                }
                 dimensions.set(grid);
                 scroll_state.set(scroll);
                 if resized {
                     screen_lines.set(wanted);
                 }
-                let _ = rebuild;
                 revision.set(revision.get_untracked().wrapping_add(1));
                 grid_handle.relayout();
             }
@@ -372,12 +377,16 @@ pub fn Terminal(
             }
             *applied.borrow_mut() = (palette, config.clone());
 
-            shared.borrow_mut().palette = palette;
+            // Keep the displayed background in sync with the rows already built on the pump
+            // thread. It updates when the rebuilt FrameUpdate::Rows arrives so blank cells never
+            // disagree with baked run backgrounds.
             {
-                let mut layout = layout.borrow_mut();
-                layout.background = palette.background;
-                layout.thumb = palette.ansi[8];
+                let mut shared = shared.borrow_mut();
+                let current_background = shared.palette.background;
+                shared.palette = palette;
+                shared.palette.background = current_background;
             }
+            layout.borrow_mut().thumb = palette.ansi[8];
             // The rows are built with the colours already resolved, so the thread that builds
             // them is told and every row is read out again.
             let mut with_colors = config.clone();

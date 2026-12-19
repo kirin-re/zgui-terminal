@@ -85,6 +85,8 @@ pub(crate) enum FrameUpdate {
         dimensions: GridDimensions,
         /// Where the view sits.
         scroll: ScrollState,
+        /// The default background colour these rows were built against.
+        background: crate::config::Rgba,
         /// Whether every row the view holds has to be rebuilt.
         rebuild: bool,
     },

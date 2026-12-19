@@ -196,6 +196,11 @@ impl RowBuilder {
         }
     }
 
+    /// The default background colour in force, including any program override.
+    pub fn default_background(&self) -> Rgba {
+        self.resolve_background(Color::Named(NamedColor::Background))
+    }
+
     /// Builds the screen row `row` from `cells`, which are the row's columns in order.
     ///
     /// A cell whose text and colours are the default contributes nothing: the background behind
@@ -207,7 +212,7 @@ impl RowBuilder {
         wrapped: bool,
     ) -> RowSnapshot {
         let mut runs: SmallVec<[CellRun; 8]> = SmallVec::new();
-        let default_background = self.palette.background;
+        let default_background = self.default_background();
 
         for (column, cell) in cells {
             let column = column as u16;
@@ -469,5 +474,26 @@ mod tests {
         let row = build(vec![colored_tab]);
         assert_eq!(row.runs.len(), 1);
         assert_eq!(row.runs[0].text, " ");
+    }
+
+    #[test]
+    fn overridden_default_background_skips_matching_spaces() {
+        let mut builder = RowBuilder::new(ColorPalette::default());
+        let mut overrides = Colors::default();
+        overrides[NamedColor::Background] = Some(Rgb {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+        });
+        builder.set_overrides(&overrides);
+        assert_eq!(builder.default_background(), Rgba::rgb(0x11, 0x22, 0x33));
+
+        let plain = cell(' ');
+        let word = cell('a');
+        let cells = [(0usize, &plain), (1usize, &word)];
+        let row = builder.build(0, cells.into_iter(), false);
+        assert_eq!(row.runs.len(), 1);
+        assert_eq!(row.runs[0].column, 1);
+        assert_eq!(row.runs[0].style.background, Rgba::rgb(0x11, 0x22, 0x33));
     }
 }
