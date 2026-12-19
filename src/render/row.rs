@@ -108,6 +108,7 @@ impl CustomElement for RowElement {
 
     fn paint(&mut self, painter: &mut ScenePainter<'_>) {
         let mut shared = self.shared.borrow_mut();
+        shared.shaping.tick();
         let focused = self.overlay.focused;
         let pieces = crate::render::runs::pieces(&self.row, &self.overlay, shared.context(focused));
         paint_row(painter, &mut shared, focused, &pieces);

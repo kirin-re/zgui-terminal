@@ -166,7 +166,7 @@ impl CellMetrics {
             weight: face.weight_of(bold),
             italic,
             size_device_px: self.font_size as f32,
-            letter_spacing: face.letter_spacing,
+            letter_spacing: face.letter_spacing * self.scale,
             ligatures: face.ligatures,
         }
     }
