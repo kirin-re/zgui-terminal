@@ -508,7 +508,6 @@ pub fn Terminal(
     let key_down = {
         let session = session.clone();
         let bindings = bindings.clone();
-        let config = config.clone();
         let clipboard = Rc::clone(&clipboard);
         move |cx: &mut EventCx<'_, events::KeyDown>| {
             let event: zgui::vocab::KeyEvent = (*cx).clone();
@@ -552,7 +551,7 @@ pub fn Terminal(
             let mode = session.mode();
             if let Some(bytes) = encode_key(&event, modifiers, KeyState::Down, mode, &bindings) {
                 session.send(TerminalCommand::Write(bytes.to_vec()));
-                if config.scroll_to_bottom_on_input {
+                if config_signal.get_untracked().scroll_to_bottom_on_input {
                     session.send(TerminalCommand::Scroll(ScrollRequest::Bottom));
                 }
                 // A key the program reads is the program's alone: tab moves no focus and enter
@@ -637,7 +636,7 @@ pub fn Terminal(
                 return;
             }
 
-            let Some(point) = grid_point(inside, &layout) else {
+            let Some(point) = grid_point(inside, bounds.size.width.0, &layout) else {
                 return;
             };
             // The application owns the gesture when it says so. The pointer is captured for it,
@@ -734,7 +733,7 @@ pub fn Terminal(
                 return;
             }
 
-            let Some(point) = grid_point(inside, &layout) else {
+            let Some(point) = grid_point(inside, bounds.size.width.0, &layout) else {
                 return;
             };
             if pointing.get() {
@@ -779,7 +778,6 @@ pub fn Terminal(
         let held = Rc::clone(&held);
         let reported_cell = Rc::clone(&reported_cell);
         let on_point = on_point.clone();
-        let config = config.clone();
         move |cx: &mut EventCx<'_, events::PointerUp>| {
             let was_dragging = dragging.replace(false);
             let was_bar = dragging_bar.replace(false);
@@ -801,7 +799,7 @@ pub fn Terminal(
                 cx.position.x.0 * scale - bounds.origin.x.0,
                 cx.position.y.0 * scale - bounds.origin.y.0,
             );
-            let Some(point) = grid_point(inside, &layout) else {
+            let Some(point) = grid_point(inside, bounds.size.width.0, &layout) else {
                 return;
             };
             if was_pointing {
@@ -811,13 +809,14 @@ pub fn Terminal(
                 return;
             }
             if was_dragging {
-                if config.copy_on_select {
+                if config_signal.get_untracked().copy_on_select {
                     session.send(TerminalCommand::CopySelection(ClipboardKind::Primary));
                 }
                 return;
             }
             let mode = session.mode();
-            if live(input)
+            if was_reported
+                && live(input)
                 && let Some(bytes) = encode_mouse(
                     MouseReport::Release(cx.button.unwrap_or_default()),
                     point.column,
@@ -856,7 +855,7 @@ pub fn Terminal(
                     cx.position.x.0 * scale - bounds.origin.x.0,
                     cx.position.y.0 * scale - bounds.origin.y.0,
                 );
-                grid_point(inside, &layout)
+                grid_point(inside, bounds.size.width.0, &layout)
             });
             let Some(point) = point else {
                 return;
@@ -894,7 +893,7 @@ pub fn Terminal(
                     cx.position.x.0 * scale - bounds.origin.x.0,
                     cx.position.y.0 * scale - bounds.origin.y.0,
                 );
-                grid_point(inside, &layout)
+                grid_point(inside, bounds.size.width.0, &layout)
             });
             let cell_height = layout.borrow().metrics.height as f32;
             let lines = match cx.delta {
@@ -1097,15 +1096,16 @@ impl Hit {
 ///
 /// The grid is the screen, so a row of one is a row of the other and nothing has to be mapped
 /// through a scroll position.
-fn grid_point(inside: (f32, f32), layout: &Rc<RefCell<GridLayout>>) -> Option<Hit> {
+fn grid_point(inside: (f32, f32), width: f32, layout: &Rc<RefCell<GridLayout>>) -> Option<Hit> {
     let layout = layout.borrow();
     let metrics = layout.metrics;
     if metrics.width == 0 || metrics.height == 0 || layout.screen_lines == 0 {
         return None;
     }
     let padding = layout.padding as f32;
+    let left = metrics.left_padding(width, layout.columns, padding) as f32;
 
-    let column_f = (inside.0 - padding) / metrics.width as f32;
+    let column_f = (inside.0 - left) / metrics.width as f32;
     let column = (column_f.floor().max(0.0) as usize).min(usize::from(layout.columns) - 1);
     let right_half = column_f - column as f32 >= 0.5;
 
