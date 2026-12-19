@@ -51,10 +51,19 @@ impl ClickCounter {
 /// What a click of this many presses selects.
 ///
 /// One click selects what the pointer covers, two select a word, and three select a line. Holding
-/// the block modifier selects a rectangle instead, which is what a person wants when they are
-/// taking one column out of a table.
+/// the block modifier (Option on macOS, Control elsewhere) selects a rectangle instead, which is
+/// what a person wants when they are taking one column out of a table.
 pub fn selection_type(clicks: usize, modifiers: Modifiers) -> SelectionType {
-    if modifiers.control() {
+    selection_type_for_platform(clicks, modifiers, cfg!(target_os = "macos"))
+}
+
+fn selection_type_for_platform(clicks: usize, modifiers: Modifiers, macos: bool) -> SelectionType {
+    let block = if macos {
+        modifiers.alt()
+    } else {
+        modifiers.control()
+    };
+    if block {
         return SelectionType::Block;
     }
     match clicks {
@@ -123,8 +132,30 @@ mod tests {
 
     #[test]
     fn the_block_modifier_selects_a_rectangle() {
-        assert_eq!(selection_type(1, Modifiers::CONTROL), SelectionType::Block);
-        assert_eq!(selection_type(3, Modifiers::CONTROL), SelectionType::Block);
+        assert_eq!(
+            selection_type_for_platform(1, Modifiers::CONTROL, false),
+            SelectionType::Block
+        );
+        assert_eq!(
+            selection_type_for_platform(3, Modifiers::CONTROL, false),
+            SelectionType::Block
+        );
+        assert_eq!(
+            selection_type_for_platform(1, Modifiers::ALT, false),
+            SelectionType::Simple
+        );
+        assert_eq!(
+            selection_type_for_platform(1, Modifiers::ALT, true),
+            SelectionType::Block
+        );
+        assert_eq!(
+            selection_type_for_platform(3, Modifiers::ALT, true),
+            SelectionType::Block
+        );
+        assert_eq!(
+            selection_type_for_platform(1, Modifiers::CONTROL, true),
+            SelectionType::Simple
+        );
     }
 
     #[test]
