@@ -79,7 +79,8 @@ impl GridLayout {
         Some(((height - thumb) * position, thumb))
     }
 
-    /// How far back the screen would be if the thumb were dragged to `y` in a grid `height` tall.
+    /// How far back the screen would be if the thumb's top were dragged to `y` in a grid `height`
+    /// tall.
     pub fn offset_at(&self, y: f32, height: f32) -> usize {
         let Some((_, thumb)) = self.thumb(height) else {
             return 0;
@@ -88,6 +89,22 @@ impl GridLayout {
         let position = (y / travel).clamp(0.0, 1.0);
         let from_top = (position * self.history as f32).round() as usize;
         self.history.saturating_sub(from_top)
+    }
+
+    /// Distance from the thumb's top edge to `y` during a drag in a grid `height` tall.
+    ///
+    /// Returns the offset inside the thumb when `y` hits the thumb itself, so dragging from the
+    /// middle or bottom does not jump. Returns half the thumb height when `y` hits the track
+    /// outside the thumb, centering the thumb on the pointer.
+    pub fn thumb_grab(&self, y: f32, height: f32) -> f32 {
+        let Some((top, thumb)) = self.thumb(height) else {
+            return 0.0;
+        };
+        if y >= top && y <= top + thumb {
+            y - top
+        } else {
+            thumb / 2.0
+        }
     }
 }
 
@@ -286,5 +303,20 @@ mod tests {
     fn dragging_a_bar_with_no_history_asks_for_nothing() {
         let layout = layout();
         assert_eq!(layout.offset_at(100.0, 760.0), 0);
+    }
+
+    #[test]
+    fn grabbing_the_thumb_preserves_the_pointer_offset() {
+        let mut layout = layout();
+        layout.history = 960;
+        layout.display_offset = 480;
+        let (top, thumb) = layout.thumb(760.0).expect("a thumb");
+        let grab = layout.thumb_grab(top + thumb * 0.75, 760.0);
+        assert!((grab - thumb * 0.75).abs() < 0.01);
+        assert_eq!(layout.offset_at(top + thumb * 0.75 - grab, 760.0), 480);
+
+        // Clicking outside the thumb centers it on the pointer.
+        let outside = layout.thumb_grab(0.0, 760.0);
+        assert!((outside - thumb / 2.0).abs() < 0.01);
     }
 }

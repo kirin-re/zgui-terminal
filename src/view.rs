@@ -711,6 +711,7 @@ pub fn Terminal(
     let pointing = Rc::new(std::cell::Cell::new(false));
     let dragging = Rc::new(std::cell::Cell::new(false));
     let dragging_bar = Rc::new(std::cell::Cell::new(false));
+    let bar_grab = Rc::new(std::cell::Cell::new(0.0f32));
     // The buttons the program was told are down, and the cell it last heard the pointer was in.
     let held = Rc::new(std::cell::Cell::new(HeldButtons::default()));
     let reported_cell = Rc::new(std::cell::Cell::new(None::<(usize, usize)>));
@@ -722,6 +723,7 @@ pub fn Terminal(
         let clicks = Rc::clone(&clicks);
         let dragging = Rc::clone(&dragging);
         let dragging_bar = Rc::clone(&dragging_bar);
+        let bar_grab = Rc::clone(&bar_grab);
         let pointing = Rc::clone(&pointing);
         let held = Rc::clone(&held);
         let reported_cell = Rc::clone(&reported_cell);
@@ -740,7 +742,11 @@ pub fn Terminal(
 
             // The bar showing where the screen sits in the history, when there is one.
             if layout.borrow().has_history() && inside.0 >= bounds.size.width.0 - BAR_WIDTH {
-                let offset = layout.borrow().offset_at(inside.1, bounds.size.height.0);
+                let grid = layout.borrow();
+                let grab = grid.thumb_grab(inside.1, bounds.size.height.0);
+                bar_grab.set(grab);
+                let offset = grid.offset_at(inside.1 - grab, bounds.size.height.0);
+                drop(grid);
                 session.send(TerminalCommand::ScrollTo(offset));
                 dragging_bar.set(true);
                 cx.capture_pointer();
@@ -825,6 +831,7 @@ pub fn Terminal(
         let layout = Rc::clone(&layout);
         let dragging = Rc::clone(&dragging);
         let dragging_bar = Rc::clone(&dragging_bar);
+        let bar_grab = Rc::clone(&bar_grab);
         let pointing = Rc::clone(&pointing);
         let held = Rc::clone(&held);
         let reported_cell = Rc::clone(&reported_cell);
@@ -840,7 +847,9 @@ pub fn Terminal(
             );
 
             if dragging_bar.get() {
-                let offset = layout.borrow().offset_at(inside.1, bounds.size.height.0);
+                let offset = layout
+                    .borrow()
+                    .offset_at(inside.1 - bar_grab.get(), bounds.size.height.0);
                 session.send(TerminalCommand::ScrollTo(offset));
                 return;
             }
